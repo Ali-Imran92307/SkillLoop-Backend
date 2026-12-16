@@ -35,6 +35,7 @@ test("directed breadth-first path, cycles and missing path", () => {
 test("reciprocity first, then fit, trust, distance and best own offer", () => {
   const own: Listing = {
     id: "mine",
+    title: "JavaScript",
     owner: "a",
     have: ["JS"],
     want: ["art"],

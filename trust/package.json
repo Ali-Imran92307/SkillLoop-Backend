@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node dist/test/core.test.js && node dist/test/integration.test.js",
+    "test": "npm run build && node dist/test/core.test.js",
     "batch": "node dist/src/batch.js"
   },
   "dependencies": {

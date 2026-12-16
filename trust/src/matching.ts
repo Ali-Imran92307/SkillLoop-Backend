@@ -1,6 +1,7 @@
 export type Listing = {
   id: string;
   owner: string;
+  title: string;
   have: string[];
   want: string[];
   lat: number | null;
@@ -44,7 +45,9 @@ export function matches(viewer: string, listings: Listing[]) {
       suggestions.push({
         partner: other.owner,
         listing: other.id,
+        listingTitle: other.title,
         bestOffer: mine.id,
+        bestOfferTitle: mine.title,
         reciprocal: !!(give && receive),
         rank,
         trust: other.score,

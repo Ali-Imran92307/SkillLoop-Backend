@@ -38,5 +38,5 @@ CREATE OR REPLACE VIEW trust_listings AS
 SELECT c.id,c.owner,c.tags AS have,
  ARRAY(SELECT DISTINCT tag FROM listing_cards w CROSS JOIN LATERAL unnest(w.tags) AS tag
  WHERE w.owner=c.owner AND w.status='published' AND w.type='want') AS want,
- c.lat,c.lon FROM listing_cards c WHERE c.status='published' AND c.type='offer';
+ c.lat,c.lon,c.title,c.trust AS score FROM listing_cards c WHERE c.status='published' AND c.type='offer';
 COMMIT;

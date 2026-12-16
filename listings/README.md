@@ -1,6 +1,6 @@
 # Skill listings and location services (SKILL-2)
 
-Run `npm ci` and `npm run build` in listings with Node 20.20 or later.
+Run `npm ci` and `npm run build -w listings` at the repository root with Node 20.20 or later.
 Run `npm test` with TEST_DATABASE_URL pointing to a disposable PostgreSQL
 database where the user can create schemas. The suite uses an isolated
 schema, the real trust score migration, fixture accounts and trade records,

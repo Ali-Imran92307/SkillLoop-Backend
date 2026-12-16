@@ -98,8 +98,7 @@ FROM trust_accounts a LEFT JOIN skill_scores s ON a.id=s.member WHERE a.id=$1`,
   async suggest(@Req() req: Request) {
     const viewer = await this.viewer(req);
     const { rows } = await this.db.query<Listing>(`
-SELECT l.*,coalesce(s.score,0) AS score FROM trust_listings l
-JOIN trust_accounts a ON a.id=l.owner LEFT JOIN skill_scores s ON s.member=l.owner`);
+SELECT id,owner,title,have,want,lat,lon,score FROM trust_listings`);
     return matches(viewer, rows);
   }
 }
