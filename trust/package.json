@@ -1,0 +1,25 @@
+{
+  "name": "@skillloop/trust",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node dist/test/core.test.js && node dist/test/integration.test.js",
+    "batch": "node dist/src/batch.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.2.14",
+    "@nestjs/core": "^11.2.14",
+    "@nestjs/platform-express": "^11.2.14",
+    "neo4j-driver": "^6.3.2",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/pg": "^8.23.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  }
+}
