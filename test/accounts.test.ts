@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import neo4j from "neo4j-driver";
+import { refresh } from "../trust/src/batch";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -149,7 +151,13 @@ test("account HTTP lifecycle", { skip: !connectionString }, async (t) => {
     { ...listing, title: "Coding", tags: ["code"] },
     otherToken,
   );
-  await call("listings", 201, "POST", { ...listing, type: "want" }, otherToken);
+  const want = await call(
+    "listings",
+    201,
+    "POST",
+    { ...listing, type: "want" },
+    otherToken,
+  );
   await t.test(
     "profile exposes only public fields, published cards and trade counts",
     async () => {
@@ -179,16 +187,17 @@ test("account HTTP lifecycle", { skip: !connectionString }, async (t) => {
         { title: "other" },
         otherToken,
       );
-      await db.query(
-        "CREATE TABLE sample_trades(id text,party_a text,party_b text,completed boolean)",
+      const proposal = { offerId: id, wantId: want.id };
+      const trade = await call("trades", 201, "POST", proposal, token);
+      await call(
+        "trades/" + trade.id + "/accept",
+        200,
+        "PATCH",
+        {},
+        otherToken,
       );
-      await db.query(
-        "INSERT INTO sample_trades VALUES ('t',$1,$2,true),('u',$1,$2,false)",
-        [a.id, b.id],
-      );
-      await db.query(
-        "CREATE OR REPLACE VIEW trust_trades AS SELECT * FROM sample_trades",
-      );
+      await call("trades/" + trade.id + "/complete", 200, "PATCH", {}, token);
+      await call("trades", 201, "POST", proposal, token);
       await migrate(db);
       const updated = await call(path, 200);
       assert.equal(updated.totalTrades, 2);
@@ -197,11 +206,36 @@ test("account HTTP lifecycle", { skip: !connectionString }, async (t) => {
         (await call("matches", 200, "GET", undefined, otherToken))[0].partner,
         a.id,
       );
-      await call("trades/t/vouch", 201, "POST", {}, otherToken);
+      await call("trades/" + trade.id + "/vouch", 201, "POST", {}, otherToken);
       assert.deepEqual(
         (await call("trust/" + a.id, 200, "GET", undefined, otherToken)).path,
         [b.id, a.id],
       );
+    },
+  );
+  await t.test(
+    "completed trade vouch reaches Neo4j, profile and listing",
+    { skip: !process.env.TEST_NEO4J_URI },
+    async () => {
+      const driver = neo4j.driver(
+        process.env.TEST_NEO4J_URI!,
+        process.env.TEST_NEO4J_PASSWORD
+          ? neo4j.auth.basic("neo4j", process.env.TEST_NEO4J_PASSWORD)
+          : undefined,
+      );
+      try {
+        await refresh(db, driver, [b.id]);
+        const graph = await driver.executeQuery(
+          "MATCH (:SkillLoopTrustMember {id:$giver})-[r:VOUCHES]->(:SkillLoopTrustMember {id:$recipient}) RETURN r.weight AS weight",
+          { giver: b.id, recipient: a.id },
+        );
+        assert.equal(graph.records.length, 1);
+        const score = (await call("users/" + a.id, 200)).trust;
+        assert.ok(score > 0);
+        assert.equal((await call("listings/" + id, 200)).trust, score);
+      } finally {
+        await driver.close();
+      }
     },
   );
   await t.test(

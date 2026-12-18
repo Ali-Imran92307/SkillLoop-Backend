@@ -11,6 +11,7 @@ export async function migrate(pool: Pool) {
       "src/accounts.sql",
       "trust/schema.sql",
       "listings/schema.sql",
+      "src/trades.sql",
     ]) {
       // The standalone listings script has its own transaction wrapper.
       const sql = readFileSync(path, "utf8")

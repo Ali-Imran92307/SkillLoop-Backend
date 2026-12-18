@@ -40,7 +40,12 @@ export class MemberGuard implements CanActivate {
       return true;
     const req = context.switchToHttp().getRequest();
     const token = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
-    if (!token) throw new UnauthorizedException();
+    req.user = { id: (await this.verify(token)).sub };
+    return true;
+  }
+  onDeactivate?: (id: string) => void;
+  async verify(token: unknown) {
+    if (typeof token !== "string" || !token) throw new UnauthorizedException();
     let claims;
     try {
       claims = await this.jwt.verifyAsync(token, {
@@ -61,8 +66,7 @@ export class MemberGuard implements CanActivate {
       ).rowCount
     )
       throw new UnauthorizedException();
-    req.user = { id: claims.sub };
-    return true;
+    return claims as { sub: string; exp: number };
   }
 }
 export function checkPassword(password: string) {
@@ -115,6 +119,7 @@ VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id,display_name AS 
 }
 @Controller("users")
 export class UsersController {
+  @Inject(MemberGuard) private guard!: MemberGuard;
   constructor(@Inject(Pool) private db: Pool) {}
   @publicRoute()
   @Get(":id")
@@ -155,5 +160,6 @@ WHERE id=$1 AND deactivated_at IS NULL RETURNING id,display_name AS "displayName
       "UPDATE skill_users SET deactivated_at=now() WHERE id=$1 AND deactivated_at IS NULL",
       [req.user.id],
     );
+    this.guard.onDeactivate?.(req.user.id);
   }
 }

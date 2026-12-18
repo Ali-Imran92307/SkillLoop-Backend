@@ -54,11 +54,10 @@ profiles and public listing reads (browse, pins, detail) opt out.
 
 The host shares one pg Pool across accounts and MarketplaceModule.
 The trust_accounts view exposes active skill_users.id values as text.
-SKILL-3 should replace the empty trust_trades and trade_meetups views
-defined in src/accounts.sql with the same column names and types.
-Until then counts are zero, vouches cannot be created and exact meetups
-are unavailable. The migration preserves existing trade views.
+The trades migration supplies trust_trades and trade_meetups. Existing
+installations must run the migration before using chat and trade routes.
 
+- [Trade lifecycle, chat and Socket.IO contracts](TRADES.md)
 - [Trust, matching, graph refresh and trade contracts](trust/README.md)
 - [Listings, location privacy and accepted meetup contracts](listings/README.md)
 
@@ -71,5 +70,5 @@ replaces the trust projection. Tests skip unavailable database settings.
 
 The account suite runs registration, login, JWT authorization, listing
 ownership, profile privacy, matching, vouching and deactivation through
-the actual HTTP host with sample trades. The separate graph suite uses
+the actual HTTP host with real trade transitions. The chat suite tests authenticated Socket.IO clients, notification replay and permissions. The separate graph suite uses
 fixture identities to isolate ranking and Neo4j replay.

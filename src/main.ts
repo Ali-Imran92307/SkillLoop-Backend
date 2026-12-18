@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import { TradesModule } from "./trades";
+import { attachChat } from "./realtime";
 import { Module, ValidationPipe } from "@nestjs/common";
 import { APP_GUARD, NestFactory } from "@nestjs/core";
 import { JwtModule } from "@nestjs/jwt";
@@ -18,12 +20,14 @@ export async function createApp(
   pool: Pool,
   config: ReturnType<typeof settings>,
 ) {
+  let sockets: ReturnType<typeof attachChat>;
   @Module({
     imports: [
       JwtModule.register({
         secret: config.secret,
         signOptions: { issuer, audience, algorithm: "HS256", expiresIn: 3600 },
       }),
+      TradesModule.register(pool),
       MarketplaceModule.register(
         pool,
         config.mapsKey ? googleLookup(config.mapsKey) : null,
@@ -31,11 +35,16 @@ export async function createApp(
     ],
     providers: [
       { provide: Pool, useValue: pool },
-      { provide: APP_GUARD, useClass: MemberGuard },
+      MemberGuard,
+      { provide: APP_GUARD, useExisting: MemberGuard },
     ],
     controllers: [AuthController, UsersController],
   })
   class AppModule {
+    beforeApplicationShutdown() {
+      sockets.disconnectSockets(true);
+      sockets.engine.close();
+    }
     async onApplicationShutdown() {
       await pool.end();
     }
@@ -53,6 +62,7 @@ export async function createApp(
       validationError: { target: false, value: false },
     }),
   );
+  sockets = attachChat(app);
   return app;
 }
 
