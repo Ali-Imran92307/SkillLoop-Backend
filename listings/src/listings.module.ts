@@ -1,3 +1,4 @@
+import { SetMetadata } from "@nestjs/common";
 import {
   Body,
   Controller,
@@ -43,6 +44,7 @@ export class ListingsController {
       throw new UnauthorizedException();
     return id;
   }
+  @SetMetadata("skillloop.public", true)
   @Get()
   async browse(@Query() query: unknown) {
     const q = filters(query);
@@ -79,6 +81,7 @@ LIMIT $9 OFFSET $10`,
     );
     return rows;
   }
+  @SetMetadata("skillloop.public", true)
   @Get("pins")
   async pins(@Query() query: unknown) {
     return (await this.browse(query))
@@ -127,6 +130,7 @@ LIMIT $9 OFFSET $10`,
     if (!rows.length) throw new NotFoundException();
     return rows[0];
   }
+  @SetMetadata("skillloop.public", true)
   @Get(":id")
   async detail(@Param("id", ParseUUIDPipe) id: string) {
     const { rows } = await this.db.query(

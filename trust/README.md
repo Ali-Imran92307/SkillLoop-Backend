@@ -11,7 +11,7 @@ this from an unverified header. The test middleware is for fixtures only.
 
 ## Integration contracts
 
-The listings migration supplies trust_listings. The host still supplies the
+The listings migration supplies trust_listings. The host supplies the
 account and trade views. Cast identifiers to text.
 
 | View | Required columns and semantics |
@@ -20,7 +20,7 @@ account and trade views. Cast identifiers to text.
 | trust_trades | id text unique, party_a text, party_b text, completed boolean. Completed trades and participants are immutable. |
 | trust_listings | id text unique, owner text, title text, score integer, have text[], want text[], lat and lon double precision. Only visible active listings. Use approximate public area centers or null, never private coordinates. Combine a member's tags into the applicable arrays for each possible offer. |
 
-The root integration test uses the real listings migration and fixture accounts and trades.
+The account suite uses real accounts, JWTs and listings with sample trades. The graph suite isolates ranking with fixture identities.
 Review visibility rules with the host before deployment. Direct voucher IDs
 and intermediate active member IDs are visible to signed-in members.
 
