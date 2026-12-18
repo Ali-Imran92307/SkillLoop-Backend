@@ -4,6 +4,7 @@ export type Listing = {
   title: string;
   have: string[];
   want: string[];
+  requests: { id: string; tags: string[] }[];
   lat: number | null;
   lon: number | null;
   score: number;
@@ -42,7 +43,13 @@ export function matches(viewer: string, listings: Listing[]) {
         0.35 * (receive + give) +
         0.002 * other.score +
         (km === null ? 0 : 0.1 / (1 + km / 25));
+      // Only the partner's published wants are valid proposal targets.
+      const target = other.requests
+        .map((w) => ({ id: w.id, coverage: fit(mine.have, w.tags) }))
+        .filter((w) => w.coverage > 0)
+        .sort((a, b) => b.coverage - a.coverage || a.id.localeCompare(b.id))[0];
       suggestions.push({
+        proposal: target ? { offerId: mine.id, wantId: target.id } : null,
         partner: other.owner,
         listing: other.id,
         listingTitle: other.title,

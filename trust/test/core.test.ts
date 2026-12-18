@@ -39,6 +39,7 @@ test("reciprocity first, then fit, trust, distance and best own offer", () => {
     owner: "a",
     have: ["JS"],
     want: ["art"],
+    requests: [{ id: "art-request", tags: ["art"] }],
     lat: 0,
     lon: 0,
     score: 0,
@@ -48,7 +49,19 @@ test("reciprocity first, then fit, trust, distance and best own offer", () => {
     score: number,
     lon: number | null,
     want = ["js"],
-  ) => ({ ...own, owner: id, id, have: [" Art "], want, score, lon });
+  ) => ({
+    ...own,
+    owner: id,
+    id,
+    have: [" Art "],
+    want,
+    requests: [
+      { id: "partial", tags: [...want, "extra"] },
+      { id: "specific", tags: want },
+    ],
+    score,
+    lon,
+  });
   const result = matches("a", [
     { ...own, id: "alt", have: ["sql"] },
     own,
@@ -63,5 +76,7 @@ test("reciprocity first, then fit, trust, distance and best own offer", () => {
     ["high", "near", "far", "partial", "one"],
   );
   assert.equal(result[0].bestOffer, "mine");
+  assert.deepEqual(result[0].proposal, { offerId: "mine", wantId: "specific" });
+  assert.equal(result.at(-1)?.proposal, null);
   assert.equal(result.at(-1)?.reciprocal, false);
 });

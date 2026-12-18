@@ -70,5 +70,8 @@ replaces the trust projection. Tests skip unavailable database settings.
 
 The account suite runs registration, login, JWT authorization, listing
 ownership, profile privacy, matching, vouching and deactivation through
-the actual HTTP host with real trade transitions. The chat suite tests authenticated Socket.IO clients, notification replay and permissions. The separate graph suite uses
-fixture identities to isolate ranking and Neo4j replay.
+the actual HTTP host with real trade transitions. The chat suite tests
+authenticated Socket.IO clients, notification replay and permissions.
+The graph suite uses the same HTTP host to turn match proposals into
+completed trades, verify vouch eligibility and check Neo4j replay,
+isolated rings and score changes across listings, profiles and matches.

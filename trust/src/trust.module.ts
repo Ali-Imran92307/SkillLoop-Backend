@@ -78,13 +78,21 @@ FROM trust_accounts a LEFT JOIN skill_scores s ON a.id=s.member WHERE a.id=$1`,
     if (!profile) throw new NotFoundException();
     const { rows } = await this.db.query<Edge>(edgesSql);
     const path = shortest(viewer, id, rows);
+    const directVouchers = rows
+      .filter((e) => e.recipient === id)
+      .map(({ giver, weight }) => ({ giver, weight }));
     return {
       ...profile,
       path,
-      directVouchers: rows
-        .filter((e) => e.recipient === id)
-        .map(({ giver, weight }) => ({ giver, weight })),
+      directVouchers,
       explanation: {
+        uniqueVouchers: directVouchers.length,
+        incomingWeight: directVouchers.reduce((sum, v) => sum + v.weight, 0),
+        scoreState: profile.computedAt
+          ? profile.score === 0
+            ? "rounded-or-unreachable"
+            : "scored"
+          : "uncached",
         score:
           "Weighted PageRank starts at trusted seeds. Each completed-trade vouch adds one unit of weight. The highest rank scales to 100. Unreached or unscored accounts have zero.",
         path: path
@@ -98,11 +106,18 @@ FROM trust_accounts a LEFT JOIN skill_scores s ON a.id=s.member WHERE a.id=$1`,
   async suggest(@Req() req: Request) {
     const viewer = await this.viewer(req);
     const { rows } = await this.db.query<Listing>(`
-SELECT id,owner,title,have,want,lat,lon,score FROM trust_listings`);
+WITH requests AS (
+  SELECT owner,json_agg(json_build_object('id',id,'tags',tags)) AS requests
+  FROM listing_cards WHERE status='published' AND type='want' GROUP BY owner
+)
+SELECT id,owner,title,have,want,lat,lon,score,coalesce(requests,'[]'::json) AS requests
+FROM trust_listings LEFT JOIN requests USING(owner)`);
     return matches(viewer, rows);
   }
 }
 export const edgesSql = `SELECT giver,recipient,sum(weight)::int AS weight FROM skill_vouches
+JOIN trust_trades t ON t.id=trade_id AND t.completed
+ AND ((t.party_a=giver AND t.party_b=recipient) OR (t.party_b=giver AND t.party_a=recipient))
 JOIN trust_accounts a ON a.id=giver JOIN trust_accounts b ON b.id=recipient
 GROUP BY giver,recipient ORDER BY giver,recipient`;
 @Module({})

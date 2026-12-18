@@ -1,16 +1,16 @@
 import "reflect-metadata";
-import { NestFactory } from "@nestjs/core";
+import { createApp } from "../src/main";
 import { Pool } from "pg";
 import neo4j from "neo4j-driver";
-import { readFileSync } from "node:fs";
+import { migrate } from "../src/migrate";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MarketplaceModule } from "../src/marketplace.module";
+import { settings } from "../src/config";
 import { refresh } from "../trust/src/batch";
 
 test(
-  "Marketplace HTTP + PostgreSQL with live listings and fixture accounts and trades",
+  "Marketplace HTTP + PostgreSQL with live listings and JWT accounts and trades",
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
     const connectionString = process.env.TEST_DATABASE_URL;
@@ -20,67 +20,80 @@ test(
       connectionString,
       options: "-c search_path=" + schema,
     });
-    const app = await NestFactory.create(MarketplaceModule.register(db), {
-      logger: false,
-    });
+
+    const app = await createApp(db, settings({ JWT_SECRET: randomUUID() }));
     t.after(async () => {
       await app.close();
-      await db.end();
-      await admin.query("DROP SCHEMA " + schema + " CASCADE");
+      await admin.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
       await admin.end();
     });
     await admin.query("CREATE SCHEMA " + schema);
-    await db.query(readFileSync("trust/schema.sql", "utf8"));
-    await db.query(`
-CREATE TABLE trust_accounts(id text PRIMARY KEY);
-INSERT INTO trust_accounts VALUES ('a'),('b'),('c');
-CREATE TABLE trust_trades(id text PRIMARY KEY,party_a text,party_b text,completed boolean);
-INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a','b',true);
-`);
-    await db.query(readFileSync("listings/schema.sql", "utf8"));
-    // Test-only substitute for the host JWT guard.
-    app.use((req: any, _: unknown, next: () => void) => {
-      req.user = { id: req.headers["x-test-user"] };
-      next();
-    });
-    app.setGlobalPrefix("api");
+    await migrate(db);
     await app.listen(0, "127.0.0.1");
     const base = await app.getUrl();
-    const call = (path: string, user: string, method = "GET") =>
+    const tokens = new Map<string, string>();
+    const call = (path: string, user: string, method = "GET", body?: unknown) =>
       fetch(base + "/api/" + path, {
         method,
-        headers: { "x-test-user": user },
+        headers: {
+          "content-type": "application/json",
+          ...(user
+            ? { authorization: "Bearer " + (tokens.get(user) ?? "invalid") }
+            : {}),
+        },
+        body: JSON.stringify(body),
       });
-    const vouch = (user: string, id = "t") =>
-      call("trades/" + id + "/vouch", user, "POST");
-    assert.equal((await vouch("")).status, 401);
-    assert.equal((await vouch("inactive")).status, 401);
-    assert.equal((await vouch("a", "missing")).status, 404);
-    assert.equal((await vouch("c")).status, 403);
-    assert.equal((await vouch("a", "u")).status, 409);
-    const results = await Promise.all([vouch("a"), vouch("a")]);
-    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
-    assert.equal((await vouch("b")).status, 201);
-    assert.equal((await vouch("a", "v")).status, 201);
-    const profile = await (await call("trust/b", "a")).json();
-    assert.deepEqual(profile.path, ["a", "b"]);
-    assert.deepEqual(profile.directVouchers, [{ giver: "a", weight: 2 }]);
-    assert.equal(profile.completedTrades, 2);
-    assert.equal((await (await call("trust/b", "c")).json()).path, null);
-
-    const write = async (
+    async function request(
+      path: string,
+      user: string,
+      method = "GET",
+      body?: unknown,
+      status = method === "POST" ? 201 : 200,
+    ) {
+      const response = await call(path, user, method, body);
+      assert.equal(response.status, status, method + " " + path);
+      if (status !== 204) return response.json();
+    }
+    async function member(name: string): Promise<string> {
+      const credentials = {
+        email: name + "@example.org",
+        password: randomUUID(),
+      };
+      const { id } = await request("auth/register", "", "POST", {
+        ...credentials,
+        displayName: name,
+      });
+      const { accessToken } = await request(
+        "auth/login",
+        "",
+        "POST",
+        credentials,
+        200,
+      );
+      tokens.set(name, accessToken);
+      return id;
+    }
+    const a = await member("a"),
+      b = await member("b"),
+      c = await member("c");
+    const write = (
       user: string,
       path: string,
       method: string,
       body?: unknown,
+    ) => request("listings" + path, user, method, body);
+    const vouch = (user: string, id: string) =>
+      call("trades/" + id + "/vouch", user, "POST");
+    const trade = async (
+      sender: string,
+      recipient: string,
+      proposal: { offerId: string; wantId: string },
     ) => {
-      const response = await fetch(base + "/api/listings" + path, {
-        method,
-        headers: { "x-test-user": user, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      assert.equal(response.status, method === "POST" ? 201 : 200);
-      return response.json();
+      const { id } = await request("trades", sender, "POST", proposal);
+      await request("trades/" + id + "/accept", recipient, "PATCH");
+      assert.equal((await vouch(sender, id)).status, 409);
+      await request("trades/" + id + "/complete", sender, "PATCH");
+      return id as string;
     };
     const publish = async (
       owner: string,
@@ -107,11 +120,11 @@ INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a',
     };
     const mine = await publish("a", "offer", "JS");
     await publish("a", "offer", "SQL");
-    await publish("a", "want", "Art");
+    const myWant = await publish("a", "want", "Art");
     const far = await publish("b", "offer", "Art", 1);
     const want = await publish("b", "want", "JS");
     const near = await publish("c", "offer", "Art", 0.01);
-    await publish("c", "want", "JS");
+    const nearWant = await publish("c", "want", "JS");
     await publish("b", "offer", "Art", 0, "draft");
     await t.test(
       "matching uses published listings, approximate distance and best reciprocal offer",
@@ -123,6 +136,11 @@ INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a',
           [near, far],
         );
         assert.ok(results[0].distanceKm < results[1].distanceKm);
+        assert.deepEqual(results[1].proposal, { offerId: mine, wantId: want });
+        assert.deepEqual(results[0].proposal, {
+          offerId: mine,
+          wantId: nearWant,
+        });
         assert.equal(results[1].bestOffer, mine);
         assert.equal(results[1].bestOfferTitle, "JS class");
         assert.equal(results[1].listingTitle, "Art class");
@@ -136,7 +154,51 @@ INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a',
         );
         await write("b", "/" + want, "PATCH", { status: "draft" });
         assert.equal((await getMatches())[1].reciprocal, false);
+        assert.equal((await getMatches())[1].proposal, null);
         await write("b", "/" + want, "PATCH", { status: "published" });
+      },
+    );
+
+    await t.test(
+      "match to completed trade, participant checks and concurrent vouch deduplication",
+      async () => {
+        const suggestion = (await getMatches()).find(
+          (r: any) => r.partner === b,
+        );
+        const first = await trade("a", "b", suggestion.proposal);
+        assert.equal((await vouch("", first)).status, 401);
+        assert.equal((await vouch("inactive", first)).status, 401);
+        assert.equal((await vouch("a", randomUUID())).status, 404);
+        assert.equal((await vouch("c", first)).status, 403);
+        const results = await Promise.all([
+          vouch("a", first),
+          vouch("a", first),
+        ]);
+        assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+        assert.equal((await vouch("b", first)).status, 201);
+        const second = await trade("a", "b", suggestion.proposal);
+        assert.equal((await vouch("a", second)).status, 201);
+        const profile = await request("trust/" + b, "a");
+        assert.deepEqual(profile.path, [a, b]);
+        assert.deepEqual(profile.directVouchers, [{ giver: a, weight: 2 }]);
+        assert.equal(profile.completedTrades, 2);
+        assert.equal(profile.explanation.incomingWeight, 2);
+        assert.equal(profile.explanation.uniqueVouchers, 1);
+        assert.equal((await request("trust/" + b, "c")).path, null);
+      },
+    );
+    const x = await member("x"),
+      y = await member("y");
+    await t.test(
+      "isolated reciprocal vouches are disconnected from the seed",
+      async () => {
+        const offerId = await publish("x", "offer", "Writing");
+        const wantId = await publish("y", "want", "Writing");
+        const ring = await trade("x", "y", { offerId, wantId });
+        assert.equal((await vouch("x", ring)).status, 201);
+        assert.equal((await vouch("y", ring)).status, 201);
+        assert.deepEqual((await request("trust/" + x, "y")).path, [y, x]);
+        assert.equal((await request("trust/" + x, "a")).path, null);
       },
     );
     await t.test(
@@ -150,14 +212,21 @@ INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a',
             : undefined,
         );
         try {
-          await refresh(db, driver, ["a"]);
-          await refresh(db, driver, ["a"]);
+          await refresh(db, driver, [a]);
+          await refresh(db, driver, [a]);
           const result = await driver.executeQuery(
-            "MATCH (:SkillLoopTrustMember {id:'a'})-[r:VOUCHES]->(:SkillLoopTrustMember {id:'b'}) RETURN r.weight AS w",
+            "MATCH (:SkillLoopTrustMember {id:$a})-[r:VOUCHES]->(:SkillLoopTrustMember {id:$b}) RETURN r.weight AS w",
+            { a, b },
           );
           assert.equal(result.records.length, 1);
           assert.equal(result.records[0].get("w").toNumber(), 2);
-          assert.equal((await (await call("trust/b", "a")).json()).score, 85);
+          assert.equal((await request("trust/" + b, "a")).score, 85);
+          assert.equal((await request("users/" + b, "")).trust, 85);
+          for (const subject of [x, y]) {
+            const profile = await request("trust/" + subject, "a");
+            assert.ok(profile.computedAt);
+            assert.equal(profile.score, 0);
+          }
 
           const ranked = await getMatches();
           assert.equal(ranked[0].listing, far);
@@ -173,6 +242,15 @@ INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a',
     );
 
     await t.test(
+      "live multi-hop paths respect direction and exclude deactivated members",
+      async () => {
+        const id = await trade("c", "a", { offerId: near, wantId: myWant });
+        assert.equal((await vouch("c", id)).status, 201);
+        assert.deepEqual((await request("trust/" + b, "c")).path, [c, a, b]);
+        assert.equal((await request("trust/" + c, "b")).path, null);
+      },
+    );
+    await t.test(
       "withdrawal, deactivation and deletion remove stale suggestions",
       async () => {
         await write("b", "/" + far, "PATCH", { status: "draft" });
@@ -181,7 +259,12 @@ INSERT INTO trust_trades VALUES ('t','a','b',true),('u','a','c',false),('v','a',
           [near],
         );
         await write("b", "/" + far, "PATCH", { status: "published" });
-        await db.query("DELETE FROM trust_accounts WHERE id='c'");
+        await request("users/me", "c", "DELETE", undefined, 204);
+        assert.equal((await call("trust/" + b, "c")).status, 401);
+        assert.equal((await call("trust/" + c, "a")).status, 404);
+        assert.deepEqual((await request("trust/" + a, "b")).directVouchers, [
+          { giver: b, weight: 1 },
+        ]);
         assert.deepEqual(
           (await getMatches()).map((r: any) => r.listing),
           [far],
