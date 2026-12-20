@@ -13,7 +13,9 @@ the process environment. Keep credentials outside version control.
 | DATABASE_URL | PostgreSQL connection string. The migration role needs schema creation privileges. |
 | JWT_SECRET | Required signing key. Generate at least 32 random bytes with a secure generator and encode as hex. |
 | PORT | Optional HTTP port, default 3000. |
-| GOOGLE_MAPS_API_KEY | Optional server-side key for location lookup. |
+| MAPBOX_ACCESS_TOKEN | Server-side Mapbox token for authenticated area search. Other listing features work without it. |
+
+For local development, set MAPBOX_ACCESS_TOKEN in the ignored .env file in the backend root or export it before npm start. The API loads .env on startup and preserves environment overrides. Use a separate server token in production. The frontend uses NEXT_PUBLIC_MAPBOX_TOKEN for interactive maps. Keep server credentials out of browser variables. The lookup returns temporary Mapbox Geocoding v6 candidates for search and map positioning only. Save only meetup points independently chosen by the user.
 
 Run `npm run migrate` before `npm start`. The migration serializes concurrent
 runs and applies accounts, trust and listings in one transaction. It can

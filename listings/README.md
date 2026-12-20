@@ -4,7 +4,7 @@ Run `npm ci` and `npm run build -w listings` at the repository root with Node 20
 Run `npm test` with TEST_DATABASE_URL pointing to a disposable PostgreSQL
 database where the user can create schemas. The suite uses an isolated
 schema, the real trust score migration, fixture accounts and trade records,
-and a simulated Google Geocoding response. Without the URL only validation
+and a simulated Mapbox Geocoding v6 response. Without the URL only validation
 and provider error tests run.
 
 ## Connect to the host
@@ -14,8 +14,8 @@ and provider error tests run.
    The latter supplies the trust_listings view for matching. Each published
    offer carries its owner's published want tags. Only approximate locations
    enter matching. The score defaults to zero until the trust batch runs.
-2. Import `ListingsModule.register(pool, googleLookup(key))` in the NestJS
-   host. Use the shared pg Pool, a server-side Google Geocoding API key,
+2. Import `ListingsModule.register(pool, mapboxLookup(token))` in the NestJS
+   host. Use the shared pg Pool, a server-side Mapbox access token,
    and the global prefix `api`. The lookup adapter is optional. Without it,
    lookup returns 503. Authenticate private routes with the host JWT guard
    and attach the verified string subject to req.user.id. Never trust a
@@ -38,8 +38,8 @@ and provider error tests run.
 | GET /mine | Signed-in owner's cards including drafts. |
 | PATCH /:id | Owner updates one or more creation fields. Set meetup to null to clear it. |
 | DELETE /:id | Owner deletes the listing. Returns id. |
-| GET /pins | Same search page, omitting unlocated cards. Bind position.lat and position.lng to Google Maps markers. |
-| POST /lookup | Signed-in address lookup. Sends only the submitted address to Google and returns up to five label, lat and lon candidates. |
+| GET /pins | Same search page, omitting unlocated cards. Bind position.lat and position.lng to Mapbox markers. |
+| POST /lookup | Signed-in address lookup. Sends only the submitted address to Mapbox and returns up to five label, lat and lon candidates. |
 | GET /:id/meetup/:tradeId | Exact agreed lat and lon only for a participant in the corresponding accepted trade. Otherwise 401 or 404. |
 
 Example creation body

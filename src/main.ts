@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { existsSync } from "node:fs";
 import { TradesModule } from "./trades";
 import { attachChat } from "./realtime";
 import { Module, ValidationPipe } from "@nestjs/common";
@@ -14,7 +15,7 @@ import {
 } from "./accounts";
 import { database, settings } from "./config";
 import { MarketplaceModule } from "./marketplace.module";
-import { googleLookup } from "../listings/src/maps";
+import { mapboxLookup } from "../listings/src/maps";
 
 export async function createApp(
   pool: Pool,
@@ -30,7 +31,7 @@ export async function createApp(
       TradesModule.register(pool),
       MarketplaceModule.register(
         pool,
-        config.mapsKey ? googleLookup(config.mapsKey) : null,
+        config.mapboxToken ? mapboxLookup(config.mapboxToken) : null,
       ),
     ],
     providers: [
@@ -67,6 +68,7 @@ export async function createApp(
 }
 
 async function start() {
+  if (existsSync(".env")) process.loadEnvFile(".env");
   const config = settings(),
     pool = database();
   try {

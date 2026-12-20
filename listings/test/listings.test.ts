@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { NestFactory } from "@nestjs/core";
 import { Pool } from "pg";
 import { ListingsModule } from "../src/listings.module";
-import { googleLookup } from "../src/maps";
+import { mapboxLookup } from "../src/maps";
 import { payload, filters } from "../src/validation";
 
 test("reject malformed coordinates, unknown fields and oversized tag filters", () => {
@@ -28,12 +28,53 @@ test("reject malformed coordinates, unknown fields and oversized tag filters", (
     assert.throws(() => filters(q));
 });
 test("lookup errors omit addresses and credentials", async () => {
-  const lookup = googleLookup("secret", async () => {
+  const lookup = mapboxLookup("secret", async () => {
     throw Error("secret");
   });
   await assert.rejects(lookup("private"), {
     message: "Location lookup unavailable",
   });
+});
+test("Mapbox limits results, handles empty searches and preserves coordinate order", async () => {
+  const feature = {
+    properties: { name: "City" },
+    geometry: { type: "Point", coordinates: [120, -35] },
+  };
+  const lookup = mapboxLookup("test", async () =>
+    Response.json({ features: Array(7).fill(feature) }),
+  );
+  assert.deepEqual(
+    await lookup("City"),
+    Array(5).fill({ label: "City", lat: -35, lon: 120 }),
+  );
+  assert.deepEqual(
+    await mapboxLookup("test", async () => Response.json({ features: [] }))(
+      "unknown",
+    ),
+    [],
+  );
+});
+test("Reject bad responses, invalid coordinates and missing credentials", async () => {
+  for (const res of [
+    new Response("invalid"),
+    Response.json({ features: [] }, { status: 429 }),
+    Response.json({
+      features: [
+        {
+          geometry: { type: "Point", coordinates: [5, 100] },
+          properties: { name: "Invalid" },
+        },
+      ],
+    }),
+  ]) {
+    await assert.rejects(mapboxLookup("test", async () => res)("address"), {
+      message: "Location lookup unavailable",
+    });
+  }
+  await assert.rejects(
+    mapboxLookup("", async () => Response.json({ features: [] }))("address"),
+    { message: "Location lookup unavailable" },
+  );
 });
 const connectionString = process.env.TEST_DATABASE_URL;
 test("PostgreSQL + NestJS listings", { skip: !connectionString }, async (t) => {
@@ -43,14 +84,20 @@ test("PostgreSQL + NestJS listings", { skip: !connectionString }, async (t) => {
     connectionString,
     options: "-c search_path=" + schema,
   });
-  const lookup = googleLookup("test", async (url) => {
-    assert.equal(new URL(String(url)).searchParams.get("address"), "A & B");
+  const lookup = mapboxLookup("test", async (url) => {
+    const target = new URL(String(url));
+    assert.equal(
+      target.origin + target.pathname,
+      "https://api.mapbox.com/search/geocode/v6/forward",
+    );
+    assert.equal(target.searchParams.get("q"), "A & B");
+    assert.equal(target.searchParams.get("access_token"), "test");
+    assert.equal(target.searchParams.get("limit"), "5");
     return Response.json({
-      status: "OK",
-      results: [
+      features: [
         {
-          formatted_address: "Place",
-          geometry: { location: { lat: 1, lng: 2 } },
+          properties: { full_address: "Place" },
+          geometry: { type: "Point", coordinates: [2, 1] },
         },
       ],
     });
