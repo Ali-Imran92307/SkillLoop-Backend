@@ -219,6 +219,15 @@ test(
             { a, b },
           );
           assert.equal(result.records.length, 1);
+          if (process.env.NEO4J_URI === process.env.TEST_NEO4J_URI) {
+            const graph = await request("community/graph", "a");
+            assert.ok(
+              graph.edges.some(
+                (edge: any) =>
+                  edge.a === a && edge.b === b && edge.weight === 2,
+              ),
+            );
+          }
           assert.equal(result.records[0].get("w").toNumber(), 2);
           assert.equal((await request("trust/" + b, "a")).score, 85);
           assert.equal((await request("users/" + b, "")).trust, 85);
@@ -271,6 +280,94 @@ test(
         );
         await write("b", "/" + far, "DELETE");
         assert.deepEqual(await getMatches(), []);
+      },
+    );
+    await t.test(
+      "Credit race, calendar, reviews, ML suggestions, badges and moderation",
+      async () => {
+        const offer = await publish("b", "offer", "Photography");
+        const alt = await publish("b", "offer", "Camera");
+        const post = (
+          path: string,
+          user: string,
+          body: unknown = {},
+          status = 201,
+        ) => request("community/" + path, user, "POST", body, status);
+        const home = (user: string) => request("community/home", user);
+        await post("profile", "a", {
+          photo: "",
+          interests: "portrait lighting",
+          experience: "Beginner",
+          credentials: "",
+          portfolio: "https://example.org",
+        });
+        assert.ok(
+          (await request("community/suggestions", "a")).some(
+            (x: any) => x.id === offer,
+          ),
+        );
+        await post("book/" + offer, "b", {}, 409);
+        const race = await Promise.all(
+          [offer, alt].map((x) => call("community/book/" + x, "a", "POST", {})),
+        );
+        assert.deepEqual(race.map((x) => x.status).sort(), [201, 409]);
+        const first = await race.find((x) => x.status === 201)!.json();
+        await request("trades/" + first.id + "/withdraw", "a", "PATCH");
+        assert.equal((await home("a")).balance, 1);
+        const { id } = await post("book/" + offer, "a");
+        assert.equal((await home("a")).balance, 0);
+        const action = (name: string, user: string, status = 200) =>
+          request(
+            "trades/" + id + "/" + name,
+            user,
+            "PATCH",
+            undefined,
+            status,
+          );
+        await action("accept", "b");
+        const when = new Date(Date.now() + 3600000).toISOString();
+        await post("schedule/" + id, "a", { when, confirm: false });
+        await post("schedule/" + id, "a", { when, confirm: true }, 409);
+        assert.equal(
+          (await post("schedule/" + id, "b", { when, confirm: true }))
+            .confirmed,
+          true,
+        );
+        const other = await post("book/" + mine, "b");
+        await request("trades/" + other.id + "/accept", "a", "PATCH");
+        await post("schedule/" + other.id, "a", { when, confirm: false }, 409);
+        await request("trades/" + other.id + "/cancel", "b", "PATCH");
+        const review = { stars: 5, feedback: "A useful lesson" };
+        await post("review/" + id, "a", review, 409);
+        await action("complete", "b", 403);
+        await action("complete", "a");
+        assert.equal((await home("b")).balance, 2);
+        await post("review/" + id, "a", review);
+        await post("review/" + id, "a", review, 409);
+        await post("review/" + id, "x", review, 409);
+        const p = await request("community/profile/" + b, "");
+        assert.equal(p.reviews[0].stars, 5);
+        assert.ok(
+          p.badges.find((x: any) => x.title === "Five-star feedback").count,
+        );
+        const old = process.env.ADMIN_IDS;
+        try {
+          process.env.ADMIN_IDS = a;
+          await request("community/admin", "b", "GET", undefined, 403);
+          await post("report/" + b, "a", { reason: "Test report" });
+          const admin = await request("community/admin", "a");
+          await post("admin/" + admin.reports[0].id, "a", {
+            action: "resolve",
+          });
+          await post("admin/" + offer, "a", { action: "unpublish" });
+          await post("admin/" + b, "a", { action: "suspend" });
+          assert.equal((await call("community/home", "b")).status, 401);
+          await post("admin/" + b, "a", { action: "restore" });
+          assert.equal((await home("b")).balance, 2);
+        } finally {
+          if (old === undefined) delete process.env.ADMIN_IDS;
+          else process.env.ADMIN_IDS = old;
+        }
       },
     );
   },

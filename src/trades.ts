@@ -42,8 +42,12 @@ class Chat {
 }
 type Request = { user: { id: string } };
 const fields =
-  "id,sender,recipient,offer_id,want_id,offer_title,want_title,note,status,created_at,updated_at";
+  "id,sender,recipient,offer_id,want_id,offer_title,want_title,note,status,created_at,updated_at,credit,starts_at,proposed_by,confirmed";
 type Trade = {
+  credit: boolean;
+  starts_at: Date | null;
+  proposed_by: string | null;
+  confirmed: boolean;
   id: string;
   sender: string;
   recipient: string;
@@ -113,12 +117,12 @@ export class Trades extends EventEmitter {
     user: string,
     work: (
       db: PoolClient,
-    ) => Promise<{ trade: Trade; message?: { id: string } }>,
+    ) => Promise<{ trade: Trade; message?: { id: string }; kind?: string }>,
   ) {
     const db = await this.db.connect();
     try {
       await db.query("BEGIN");
-      const { trade, message } = await work(db);
+      const { trade, message, kind } = await work(db);
       const peer = trade.sender === user ? trade.recipient : trade.sender;
       // Serialize notification IDs per recipient across concurrent trades.
       // Otherwise a later ID can commit first and hide an older event on replay.
@@ -129,7 +133,12 @@ export class Trades extends EventEmitter {
         rows: [notice],
       } = await db.query(
         "INSERT INTO skill_notifications(member,trade_id,kind,message_id) VALUES($1,$2,$3,$4) RETURNING *",
-        [peer, trade.id, message ? "message" : trade.status, message?.id],
+        [
+          peer,
+          trade.id,
+          message ? "message" : (kind ?? trade.status),
+          message?.id,
+        ],
       );
       await db.query("COMMIT");
       this.emit("change", { trade, message, notice });
@@ -140,6 +149,59 @@ export class Trades extends EventEmitter {
     } finally {
       db.release();
     }
+  }
+  book(user: string, offer: string) {
+    return this.change(user, async (db) => {
+      await db.query("SELECT id FROM skill_users WHERE id=$1 FOR UPDATE", [
+        user,
+      ]);
+      if (
+        (await db.query("SELECT balance FROM skill_wallet WHERE id=$1", [user]))
+          .rows[0].balance < 1
+      )
+        throw new ConflictException("No available credits");
+      const {
+        rows: [trade],
+      } = await db.query<Trade>(
+        `INSERT INTO skill_trades(sender,recipient,offer_id,want_id,offer_title,want_title,credit)
+      SELECT $1::uuid,owner::uuid,id::uuid,gen_random_uuid(),title,'1 skill credit',true FROM listing_cards WHERE id=$2 AND type='offer' AND status='published' AND owner<>$1::uuid::text
+      ON CONFLICT DO NOTHING RETURNING ${fields}`,
+        [user, offer],
+      );
+      if (!trade)
+        throw new ConflictException("Unavailable offer or duplicate booking");
+      return { trade };
+    });
+  }
+  schedule(user: string, id: string, when: string, confirm: boolean) {
+    return this.change(user, async (db) => {
+      const t = await this.find(id, user, db);
+      if (t.status !== "accepted" || !(Date.parse(when) > Date.now()))
+        throw new ConflictException("Choose a future time for an active trade");
+      if (
+        confirm &&
+        (t.confirmed ||
+          !t.proposed_by ||
+          t.proposed_by === user ||
+          t.starts_at?.getTime() !== Date.parse(when))
+      )
+        throw new ConflictException("Only the partner can confirm this time");
+      await db.query("SELECT pg_advisory_xact_lock(418005)");
+      const clash = await db.query(
+        "SELECT 1 FROM skill_trades WHERE id<>$1 AND status='accepted' AND confirmed AND (sender IN ($2,$3) OR recipient IN ($2,$3)) AND abs(extract(epoch from (starts_at-$4::timestamptz)))<3600",
+        [id, t.sender, t.recipient, when],
+      );
+      if (clash.rowCount)
+        throw new ConflictException("Session overlaps a confirmed booking");
+      const {
+        rows: [trade],
+      } = await db.query<Trade>(
+        "UPDATE skill_trades SET starts_at=$2,proposed_by=$3,confirmed=$4,updated_at=now() WHERE id=$1 RETURNING " +
+          fields,
+        [id, when, confirm ? t.proposed_by : user, confirm],
+      );
+      return { trade, kind: confirm ? "confirmed" : "scheduled" };
+    });
   }
   propose(user: string, p: Proposal) {
     return this.change(user, async (db) => {
@@ -172,7 +234,19 @@ ON CONFLICT DO NOTHING RETURNING ${fields}`,
       if (current.status !== from)
         throw new ConflictException("Invalid transition");
       let point;
-      if (status === "accepted") {
+      if (current.credit && status === "completed" && user !== current.sender)
+        throw new ForbiddenException();
+      if (current.credit && status === "accepted") {
+        if (
+          !(
+            await db.query(
+              "SELECT id FROM listing_cards WHERE id=$1 AND title=$2 AND owner=$3 AND status='published' AND type='offer'",
+              [current.offer_id, current.offer_title, user],
+            )
+          ).rowCount
+        )
+          throw new ConflictException();
+      } else if (status === "accepted") {
         // The accepting member authorizes their own want location only.
         point = (
           await db.query(
