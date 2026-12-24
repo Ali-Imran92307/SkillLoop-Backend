@@ -123,6 +123,37 @@ test("Private account actions", { skip: !connectionString }, async (t) => {
       await request("auth/login", 200, { email, password: fresh });
     },
   );
+  await t.test("Resend sends reset links and retires failed deliveries", async () => {
+    const original = global.fetch;
+    const previous = process.env.EMAIL_FROM;
+    process.env.RESEND_API_KEY = "test-only";
+    process.env.EMAIL_FROM = "SkillLoop <mail@example.org>";
+    const requests: { url: string; options?: RequestInit }[] = [];
+    global.fetch = async (url, options) => {
+      requests.push({ url: String(url), options });
+      return requests.length === 1
+        ? new Response(null, { status: 403 })
+        : Response.json({ id: "mock" });
+    };
+    try {
+      await assert.rejects(issue(pool, email, "reset"), /Delivery failed/);
+      await issue(pool, email, "reset");
+      assert.equal(requests.length, 2);
+      const { url, options } = requests[1];
+      assert.equal(url, "https://api.resend.com/emails");
+      assert.equal(options?.method, "POST");
+      assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer test-only");
+      const message = JSON.parse(String(options?.body));
+      assert.deepEqual(message.to, [email]);
+      assert.equal(message.from, process.env.EMAIL_FROM);
+      assert.ok(message.text.includes("http://127.0.0.1:3100/access#reset="));
+    } finally {
+      global.fetch = original;
+      delete process.env.RESEND_API_KEY;
+      if (previous === undefined) delete process.env.EMAIL_FROM;
+      else process.env.EMAIL_FROM = previous;
+    }
+  });
   await t.test(
     "OAuth requires verified emails, binds provider IDs and refuses implicit linking",
     async () => {
