@@ -25,6 +25,13 @@ import {
   Matches,
   ValidateIf,
 } from "class-validator";
+import { FileInterceptor } from "@nestjs/platform-express";
+import {
+  UseInterceptors,
+  UploadedFile,
+  StreamableFile,
+  Header,
+} from "@nestjs/common";
 import { Pool, PoolClient } from "pg";
 import { EventEmitter } from "node:events";
 
@@ -39,6 +46,28 @@ class Proposal {
 }
 class Chat {
   @IsString() body!: string;
+}
+type Upload = { originalname: string; buffer: Buffer };
+function inspect(file: Upload) {
+  const b = file.buffer;
+  const name = file.originalname.replace(/[^a-zA-Z0-9_. -]/g, "_").slice(-110);
+  const ext = name.split(".").pop()?.toLowerCase();
+  const type =
+    b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" && ext === "png"
+      ? "image/png"
+      : b.subarray(0, 3).toString("hex") === "ffd8ff" &&
+          (ext === "jpg" || ext === "jpeg")
+        ? "image/jpeg"
+        : b.subarray(0, 5).toString() === "%PDF-" && ext === "pdf"
+          ? "application/pdf"
+          : ext === "txt" &&
+              !b.includes(0) &&
+              Buffer.from(b.toString()).equals(b)
+            ? "text/plain"
+            : null;
+  if (!type || !b.length || !name.includes("."))
+    throw new BadRequestException();
+  return { name, type, size: b.length };
 }
 type Request = { user: { id: string } };
 const fields =
@@ -288,7 +317,26 @@ AND w.owner=$5 AND o.owner=$6 FOR SHARE OF w,o`,
       )
     ).rows;
   }
-  send(id: string, user: string, body: unknown) {
+  async file(id: string, user: string, msg: string) {
+    const {
+      rows: [file],
+    } = await this.db.query(
+      "SELECT content,attachment FROM skill_attachments JOIN skill_messages m ON message=m.id JOIN skill_trades t ON t.id=m.trade_id WHERE t.id=$1 AND $2 IN (t.sender,t.recipient) AND m.id=$3",
+      [id, user, cursor(msg)],
+    );
+    if (!file) throw new NotFoundException();
+    return new StreamableFile(file.content, {
+      type: file.attachment.type,
+      disposition:
+        (file.attachment.type.startsWith("image/") ? "inline" : "attachment") +
+        '; filename="' +
+        file.attachment.name +
+        '"',
+    });
+  }
+  send(id: string, user: string, body: unknown, file?: Upload) {
+    const meta = file ? inspect(file) : null;
+    if (meta) body = meta.name;
     if (
       typeof body !== "string" ||
       !body.trim() ||
@@ -303,9 +351,14 @@ AND w.owner=$5 AND o.owner=$6 FOR SHARE OF w,o`,
       const {
         rows: [message],
       } = await db.query(
-        "INSERT INTO skill_messages(trade_id,sender,body) VALUES($1,$2,$3) RETURNING *",
-        [id, user, body.trim()],
+        "INSERT INTO skill_messages(trade_id,sender,body,attachment) VALUES($1,$2,$3,$4) RETURNING *",
+        [id, user, body.trim(), meta],
       );
+      if (file)
+        await db.query(
+          "INSERT INTO skill_attachments(message,content) VALUES($1,$2)",
+          [message.id, file.buffer],
+        );
       return { trade, message };
     });
   }
@@ -359,6 +412,31 @@ class TradeController {
     @Query("after") after?: string,
   ) {
     return this.trades.history(id, r.user.id, after);
+  }
+  @Post(":id/files")
+  @UseInterceptors(
+    FileInterceptor("file", {
+      limits: { files: 1, fields: 0, fileSize: 5242880 },
+    }),
+  )
+  upload(
+    @Req() r: Request,
+    @Param("id", ParseUUIDPipe) id: string,
+    @UploadedFile() file: Upload,
+  ) {
+    if (!file) throw new BadRequestException();
+    return this.trades.send(id, r.user.id, "", file);
+  }
+  @Get(":id/files/:msg")
+  @Header("Cache-Control", "private, no-store")
+  @Header("X-Content-Type-Options", "nosniff")
+  @Header("Content-Security-Policy", "sandbox")
+  file(
+    @Req() r: Request,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("msg") msg: string,
+  ) {
+    return this.trades.file(id, r.user.id, msg);
   }
   @Post(":id/messages") send(
     @Req() r: Request,

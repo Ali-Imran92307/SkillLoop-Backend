@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "build": "tsc",
-    "test": "npm run test --workspaces && npm run build && node dist/test/accounts.test.js && node dist/test/trades.test.js && node dist/test/integration.test.js",
+    "test": "npm run test --workspaces && npm run build && node dist/test/accounts.test.js && node dist/test/trades.test.js && node dist/test/integration.test.js && node dist/test/ranking.test.js && node dist/test/extras.test.js",
     "start": "node dist/src/main.js",
     "migrate": "node dist/src/migrate.js"
   },

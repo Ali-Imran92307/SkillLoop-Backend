@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import { Access } from "./access";
+import { Saved } from "./saved";
 import { Community } from "./community";
 import { existsSync } from "node:fs";
 import { TradesModule } from "./trades";
@@ -40,7 +42,7 @@ export async function createApp(
       MemberGuard,
       { provide: APP_GUARD, useExisting: MemberGuard },
     ],
-    controllers: [AuthController, UsersController, Community],
+    controllers: [Access, Saved, AuthController, UsersController, Community],
   })
   class AppModule {
     beforeApplicationShutdown() {

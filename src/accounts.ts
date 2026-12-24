@@ -21,6 +21,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { issue } from "./mail";
 import { Pool } from "pg";
 import { compare, hash, truncates } from "bcryptjs";
 import { LoginDto, RegisterDto, UpdateDto } from "./dto";
@@ -60,9 +61,10 @@ export class MemberGuard implements CanActivate {
       typeof claims.sub !== "string" ||
       !Number.isInteger(claims.exp) ||
       !(
-        await this.db.query("SELECT 1 FROM trust_accounts WHERE id=$1", [
-          claims.sub,
-        ])
+        await this.db.query(
+          "SELECT 1 FROM skill_users WHERE id::text=$1 AND session_version=$2 AND deactivated_at IS NULL",
+          [claims.sub, claims.version ?? 0],
+        )
       ).rowCount
     )
       throw new UnauthorizedException();
@@ -91,6 +93,9 @@ VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id,display_name AS 
       [body.email.toLowerCase(), digest, body.displayName, body.bio ?? ""],
     );
     if (!rows.length) throw new ConflictException("Email unavailable");
+    void issue(this.db, body.email.toLowerCase(), "verify").catch(() =>
+      console.warn("Verification delivery failed"),
+    );
     return rows[0];
   }
   @publicRoute()
@@ -102,7 +107,7 @@ VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id,display_name AS 
     const {
       rows: [user],
     } = await this.db.query(
-      "SELECT id,password_hash FROM skill_users WHERE email=$1 AND deactivated_at IS NULL",
+      "SELECT id,session_version,password_hash FROM skill_users WHERE email=$1 AND deactivated_at IS NULL",
       [body.email.toLowerCase()],
     );
     const valid = await compare(
@@ -111,7 +116,10 @@ VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id,display_name AS 
     );
     if (!valid || !user) throw new UnauthorizedException("Invalid credentials");
     return {
-      accessToken: await this.jwt.signAsync({ sub: user.id }),
+      accessToken: await this.jwt.signAsync({
+        sub: user.id,
+        version: user.session_version,
+      }),
       tokenType: "Bearer",
       expiresIn: 3600,
     };

@@ -19,6 +19,32 @@ const topics: Record<string, string> = {
     "reporting data analysis statistics spreadsheet dashboards excel powerbi visualization analytics",
   Fitness: "training fitness yoga strength cardio exercise gym running",
 };
+// Normalize common technical names and regional spellings before training and inference.
+const aliases: Record<string, string> = {
+  js: "javascript",
+  py: "python",
+  postgres: "postgresql",
+  reactjs: "react",
+  ts: "typescript",
+  nodejs: "node",
+  watercolour: "watercolor",
+  colour: "color",
+  photos: "photo",
+  pictures: "photo",
+  mockups: "prototype",
+  mockup: "prototype",
+  styling: "css",
+  nosql: "mongodb",
+  retouch: "editing",
+  retouching: "editing",
+  muscle: "strength",
+  wireframing: "wireframe",
+  dslr: "camera",
+  guitars: "guitar",
+  spreadsheets: "spreadsheet",
+  scripting: "scripts",
+  sketch: "sketching",
+};
 function words(text: string) {
   return [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]
     .filter(
@@ -28,7 +54,10 @@ function words(text: string) {
           .split(" ")
           .includes(w),
     )
-    .map((w) => w.replace(/s$/, ""));
+    .map((w) => (Object.hasOwn(aliases, w) ? aliases[w] : w))
+    .map((w) =>
+      w.length > 3 && !/(ss|js|is|cs)$/.test(w) ? w.replace(/s$/, "") : w,
+    );
 }
 type Item = {
   id: string;
@@ -89,6 +118,13 @@ export function recommend(rows: Item[], me: string, interests: string) {
     .map((s) => s.trim())
     .filter(Boolean))
     goals.push({ goal: term, ...infer(term) });
+  const frequency = new Map<string, number>();
+  const offers = rows.filter((r) => r.type === "offer");
+  for (const row of offers)
+    for (const w of new Set(words(describe(row))))
+      frequency.set(w, (frequency.get(w) || 0) + 1);
+  const weight = (w: string) =>
+    1 + Math.log((offers.length + 1) / ((frequency.get(w) || 0) + 1));
   return rows
     .filter((r) => r.owner !== me && r.type === "offer")
     .flatMap((r) => {
@@ -101,8 +137,12 @@ export function recommend(rows: Item[], me: string, interests: string) {
             goal: g.goal,
             reason: topic || common.join(", "),
             rank:
-              (topic ? 0.55 : 0) +
-              (0.4 * common.length) / Math.max(1, g.tokens.length) +
+              (topic ? 0.3 : 0) +
+              (0.65 * common.reduce((n, w) => n + weight(w), 0)) /
+                Math.max(
+                  1,
+                  g.tokens.reduce((n, w) => n + weight(w), 0),
+                ) +
               (0.05 * r.trust) / 100,
           };
         })
