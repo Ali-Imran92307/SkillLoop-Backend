@@ -188,6 +188,9 @@ test("account HTTP lifecycle", { skip: !connectionString }, async (t) => {
         otherToken,
       );
       const proposal = { offerId: id, wantId: want.id };
+      await db.query("UPDATE skill_users SET verified_at=now() WHERE id=$1", [
+        a.id,
+      ]);
       const trade = await call("trades", 201, "POST", proposal, token);
       await call(
         "trades/" + trade.id + "/accept",

@@ -71,6 +71,9 @@ test(
         200,
       );
       tokens.set(name, accessToken);
+      await db.query("UPDATE skill_users SET verified_at=now() WHERE id=$1", [
+        id,
+      ]);
       return id;
     }
     const a = await member("a"),

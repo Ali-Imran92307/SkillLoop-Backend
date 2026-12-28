@@ -124,6 +124,30 @@ test(
     outside.onAny((event) => leaks.push(event));
     const action = (token: string, id: string, key: string, status = 200) =>
       call(token, "trades/" + id + "/" + key, status, "PATCH", {});
+    await t.test(
+      "unverified senders cannot propose or reserve credits",
+      async () => {
+        const blocked = await propose(a, 403);
+        assert.match(blocked.message, /Verify your email/);
+        const booking = await call(
+          b,
+          "community/book/" + offer.id,
+          403,
+          "POST",
+          {},
+        );
+        assert.equal(booking.message, blocked.message);
+        assert.equal((await call(b, "community/home")).balance, 1);
+        assert.deepEqual(await call(a, "trades"), []);
+        assert.equal(
+          (await db.query("SELECT 1 FROM skill_notifications")).rowCount,
+          0,
+        );
+      },
+    );
+    await db.query(
+      "UPDATE skill_users SET verified_at=now() WHERE email IN ('sender@example.org','outside@example.org')",
+    );
     await t.test("wrong roles, duplicates, decline and withdraw", async () => {
       await propose(c, 409);
       const notified = next(bob, "notification");

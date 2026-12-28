@@ -179,11 +179,21 @@ export class Trades extends EventEmitter {
       db.release();
     }
   }
+  private async requireVerifiedSender(db: PoolClient, user: string) {
+    // Keep the wallet lock for concurrent bookings and check current verification
+    // in the same transaction that creates the trade.
+    const result = await db.query(
+      "SELECT id FROM skill_users WHERE id=$1 AND verified_at IS NOT NULL AND deactivated_at IS NULL FOR UPDATE",
+      [user],
+    );
+    if (!result.rowCount)
+      throw new ForbiddenException(
+        "Verify your email before starting a trade.",
+      );
+  }
   book(user: string, offer: string) {
     return this.change(user, async (db) => {
-      await db.query("SELECT id FROM skill_users WHERE id=$1 FOR UPDATE", [
-        user,
-      ]);
+      await this.requireVerifiedSender(db, user);
       if (
         (await db.query("SELECT balance FROM skill_wallet WHERE id=$1", [user]))
           .rows[0].balance < 1
@@ -234,6 +244,7 @@ export class Trades extends EventEmitter {
   }
   propose(user: string, p: Proposal) {
     return this.change(user, async (db) => {
+      await this.requireVerifiedSender(db, user);
       const {
         rows: [trade],
       } = await db.query<Trade>(
