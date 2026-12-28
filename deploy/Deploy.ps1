@@ -1,11 +1,12 @@
 [CmdletBinding()]
 param(
   [ValidateSet('Delivery','Download','Offline','Build')][string]$Mode='Delivery',
-  [string]$ImageDirectory = (Join-Path $PSScriptRoot '.images')
+  [string]$ImageDirectory
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Set-Location $PSScriptRoot
+if (!$ImageDirectory) { $ImageDirectory = Join-Path $PSScriptRoot '.images' }
 
 function Invoke-SkillTool([string]$Tool, [string[]]$Arguments) {
   & $Tool @Arguments
