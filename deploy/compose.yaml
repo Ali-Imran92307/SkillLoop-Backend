@@ -1,0 +1,114 @@
+name: skillloop
+
+x-db: &database
+  DATABASE_URL: postgresql://skillloop:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/skillloop
+x-graph: &graph
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USER: neo4j
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD}
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: skillloop
+      POSTGRES_DB: skillloop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "skillloop", "-d", "skillloop"]
+      interval: 5s
+      timeout: 4s
+      retries: 25
+
+  neo4j:
+    image: neo4j:5.26-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
+    volumes:
+      - graph-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' >/dev/null"]
+      interval: 30s
+      start_period: 40s
+      timeout: 20s
+      retries: 6
+
+  init:
+    image: skillloop-backend:${BACKEND_TAG:-local}
+    pull_policy: never
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      <<: *database
+      DEMO_ID: ${DEMO_ID:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+    command: ["sh", "-ec", "node dist/src/migrate.js && node deploy/seed.cjs"]
+    healthcheck:
+      disable: true
+
+  api:
+    image: skillloop-backend:${BACKEND_TAG:-local}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      init: { condition: service_completed_successfully }
+      neo4j: { condition: service_healthy }
+    environment:
+      <<: [*database, *graph]
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      APP_ORIGIN: http://127.0.0.1:${WEB_PORT:-3200}
+      MAPBOX_ACCESS_TOKEN: ${MAPBOX_ACCESS_TOKEN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+
+  trust:
+    image: skillloop-backend:${BACKEND_TAG:-local}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: [*database, *graph]
+      TRUST_SEEDS: ${TRUST_SEEDS:-}
+    depends_on:
+      api: { condition: service_healthy }
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -z "$$TRUST_SEEDS" ]; then
+          echo 'Trust refresh disabled. Set TRUST_SEEDS to activate it.'
+          exec sleep infinity
+        fi
+        while true; do
+          node dist/trust/src/batch.js && echo 'Trust scores refreshed' || echo 'Retrying next minute' >&2
+          sleep 60
+        done
+    healthcheck:
+      disable: true
+
+  web:
+    image: skillloop-frontend:${FRONTEND_TAG:-local}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3200}:3100"
+    environment:
+      SKILLLOOP_API_URL: http://api:3000/api
+      MAPBOX_PUBLIC_TOKEN: ${MAPBOX_PUBLIC_TOKEN:-}
+
+volumes:
+  postgres-data:
+  graph-data:

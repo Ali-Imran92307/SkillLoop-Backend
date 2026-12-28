@@ -1,0 +1,109 @@
+name: SkillLoop backend CI/CD
+
+on:
+  push:
+    branches: [main, ali-backend]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: skillloop_test
+          POSTGRES_PASSWORD: isolated_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d skillloop_test"
+          --health-interval 5s --health-timeout 4s --health-retries 20
+      neo4j:
+        image: neo4j:5.26-community
+        env:
+          NEO4J_AUTH: neo4j/isolated_test
+        ports: ['7687:7687']
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p isolated_test 'RETURN 1'"
+          --health-interval 10s --health-timeout 10s --health-retries 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:isolated_test@localhost:5432/skillloop_test
+          TEST_NEO4J_URI: bolt://127.0.0.1:7687
+          TEST_NEO4J_PASSWORD: isolated_test
+          NEO4J_URI: bolt://127.0.0.1:7687
+          NEO4J_USER: neo4j
+          NEO4J_PASSWORD: isolated_test
+      - name: Build Linux image
+        run: docker build --pull --label org.opencontainers.image.revision="$GITHUB_SHA" -t skillloop-backend:"$GITHUB_SHA" .
+      - name: Deploy and smoke test the candidate on the isolated runner
+        run: |
+          set -euo pipefail
+          image=skillloop-backend:"$GITHUB_SHA"
+          export DATABASE_URL=postgres://postgres:isolated_test@127.0.0.1:5432/skillloop_test
+          export JWT_SECRET=$(openssl rand -hex 32)
+          docker run --rm --network host -e DATABASE_URL "$image" node dist/src/migrate.js
+          docker run -d --network host --name api -e DATABASE_URL -e JWT_SECRET "$image"
+          trap 'docker logs api' EXIT
+          curl -fsS --retry 15 --retry-delay 2 --retry-all-errors 'http://127.0.0.1:3000/api/listings?limit=1' -o /tmp/listings
+          node -e 'if(!Array.isArray(JSON.parse(require("fs").readFileSync("/tmp/listings"))))process.exit(1)'
+      - name: Check out the companion web app
+        uses: actions/checkout@v6
+        with:
+          repository: Ali-Imran92307/SkillLoop-Frontend
+          ref: main
+          path: companion
+          persist-credentials: false
+      - name: Deploy the complete Compose stack and verify the demo exchange
+        env:
+          BACKEND_TAG: ${{ github.sha }}
+          FRONTEND_DIR: ../companion
+          DEMO_ID: 526ae9b6-27ea-4929-9b98-e62a79ec3028
+          WEB_PORT: 3200
+        run: |
+          set -euo pipefail
+          export TRUST_SEEDS="$DEMO_ID"
+          export JWT_SECRET=$(openssl rand -hex 32)
+          export POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          export NEO4J_PASSWORD=$(openssl rand -hex 24)
+          export DEMO_PASSWORD=$(openssl rand -hex 24)
+          cd deploy
+          docker compose -f compose.yaml -f compose.build.yaml build web
+          trap 'docker compose ps -a; docker compose logs --tail 45 init api web trust neo4j' EXIT
+          docker compose up --wait --wait-timeout 260
+          node smoke.cjs
+      - name: Package the tested image for Docker Desktop
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -eo pipefail
+          docker save skillloop-backend:"$GITHUB_SHA" | gzip -1 > skillloop-backend.tar.gz
+          sha256sum skillloop-backend.tar.gz > skillloop-backend.sha256
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: skillloop-backend-${{ github.sha }}
+          path: |
+            skillloop-backend.tar.gz
+            skillloop-backend.sha256
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

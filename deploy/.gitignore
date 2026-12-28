@@ -1,0 +1,5 @@
+.images/
+.env
+.env.*
+!.env.example
+*.tar.gz
