@@ -77,3 +77,16 @@ authenticated Socket.IO clients, notification replay and permissions.
 The graph suite uses the same HTTP host to turn match proposals into
 completed trades, verify vouch eligibility and check Neo4j replay,
 isolated rings and score changes across listings, profiles and matches.
+
+## Railway deployment
+
+From a clean backend checkout with the frontend checked out beside it, prepare a fresh, source-only Docker context. Use an empty destination path that does not yet exist.
+
+    node deploy/railway/stage.cjs ../frontend ../railway-build
+    docker build -t skillloop-railway ../railway-build
+
+Upload only the generated directory to the linked Railway application service. Attach PostgreSQL with a persistent volume and reference its private DATABASE_URL. Set APP_ORIGIN to the exact public HTTPS origin without a trailing slash, PORT to 8080 and JWT_SECRET to a new random secret of at least 32 bytes. The launcher migrates the database, starts the private API and public web server and refreshes trust scores from PostgreSQL every minute. Local Compose continues using Neo4j.
+
+For an empty database set DEMO_ID to a new UUID and DEMO_PASSWORD and MENTOR_PASSWORD to unique random passwords. The initializer only seeds an empty database. For existing databases set TRUST_SEEDS to comma-separated active user IDs or keep the original active DEMO_ID. Configure ADMIN_IDS separately for trusted moderators.
+
+Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET privately. Register the public /api/oauth/google/callback and /api/oauth/github/callback URLs at the providers. Use a public Mapbox token for MAPBOX_PUBLIC_TOKEN and set MAPBOX_ACCESS_TOKEN for address search. Store RESEND_API_KEY and EMAIL_FROM in Railway. Until a verified sender is available, use social sign-in for trading. After verifying delivery, build with NEXT_PUBLIC_TEST_MAIL=0 to remove the test sender notice. Never commit credentials or account data.

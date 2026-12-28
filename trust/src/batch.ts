@@ -3,7 +3,11 @@ import neo4j, { Driver } from "neo4j-driver";
 import { pageRank, Edge } from "./graph";
 import { edgesSql } from "./trust.module";
 
-export async function refresh(db: Pool, driver: Driver, seeds: string[]) {
+export async function refresh(
+  db: Pool,
+  driver: Driver | null,
+  seeds: string[],
+) {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -19,23 +23,25 @@ export async function refresh(db: Pool, driver: Driver, seeds: string[]) {
     );
     // This label is reserved for the rebuildable projection. A retry repairs
     // divergence if the SQL commit fails after the graph transaction commits.
-    const session = driver.session();
-    try {
-      await session.executeWrite(async (tx) => {
-        await tx.run("MATCH (n:SkillLoopTrustMember) DETACH DELETE n");
-        await tx.run(
-          "UNWIND $scores AS s CREATE (:SkillLoopTrustMember {id:s.member, score:toInteger(s.score)})",
-          { scores },
-        );
-        await tx.run(
-          `UNWIND $edges AS e
+    if (driver) {
+      const session = driver.session();
+      try {
+        await session.executeWrite(async (tx) => {
+          await tx.run("MATCH (n:SkillLoopTrustMember) DETACH DELETE n");
+          await tx.run(
+            "UNWIND $scores AS s CREATE (:SkillLoopTrustMember {id:s.member, score:toInteger(s.score)})",
+            { scores },
+          );
+          await tx.run(
+            `UNWIND $edges AS e
 MATCH (a:SkillLoopTrustMember {id:e.giver}), (b:SkillLoopTrustMember {id:e.recipient})
 CREATE (a)-[:VOUCHES {weight:toInteger(e.weight)}]->(b)`,
-          { edges },
-        );
-      });
-    } finally {
-      await session.close();
+            { edges },
+          );
+        });
+      } finally {
+        await session.close();
+      }
     }
     await client.query("DELETE FROM skill_scores");
     await client.query(

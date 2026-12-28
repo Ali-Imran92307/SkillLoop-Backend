@@ -24,7 +24,7 @@ async function seed() {
       [
         peer,
         "mentor@skillloop.test",
-        randomBytes(24).toString("hex"),
+        process.env.MENTOR_PASSWORD || randomBytes(24).toString("hex"),
         "Demo Mentor",
       ],
     ];

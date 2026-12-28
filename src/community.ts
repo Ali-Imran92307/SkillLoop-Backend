@@ -16,6 +16,7 @@ import {
   SetMetadata,
 } from "@nestjs/common";
 import { Pool } from "pg";
+import { edgesSql } from "../trust/src/trust.module";
 import neo from "neo4j-driver";
 import { MemberGuard } from "./accounts";
 import { Trades } from "./trades";
@@ -190,7 +191,13 @@ export class Community {
       ).rows[0]?.interests ?? "",
     );
   }
-  @Get("graph") async graph(@Req() r: Request) {
+  private async graphEdges() {
+    if (process.env.TRUST_STORE === "postgres")
+      return (await this.db.query(edgesSql)).rows.map((x) => ({
+        a: String(x.giver),
+        b: String(x.recipient),
+        weight: Number(x.weight),
+      }));
     const { NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD } = process.env;
     if (!NEO4J_URI || !NEO4J_USER || !NEO4J_PASSWORD)
       throw new ServiceUnavailableException();
@@ -203,11 +210,18 @@ export class Community {
       const { records } = await driver.executeQuery(
         "MATCH (a:SkillLoopTrustMember)-[v:VOUCHES]->(b:SkillLoopTrustMember) RETURN a.id AS a,b.id AS b,v.weight AS w",
       );
-      const edges = records.map((x) => ({
+      return records.map((x) => ({
         a: String(x.get("a")),
         b: String(x.get("b")),
         weight: Number(x.get("w")),
       }));
+    } finally {
+      await driver.close();
+    }
+  }
+  @Get("graph") async graph(@Req() r: Request) {
+    try {
+      const edges = await this.graphEdges();
       const ids = [r.user.id, ...new Set(edges.flatMap((e) => [e.a, e.b]))];
       const { rows: nodes } = await this.db.query(
         "SELECT id,display_name AS name,coalesce(score,0) AS score FROM skill_users LEFT JOIN skill_scores ON member=id::text WHERE id::text=ANY($1) AND deactivated_at IS NULL",
@@ -220,8 +234,6 @@ export class Community {
       };
     } catch {
       throw new ServiceUnavailableException();
-    } finally {
-      await driver.close();
     }
   }
   @Post("report/:id") async report(

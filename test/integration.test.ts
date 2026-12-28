@@ -205,6 +205,26 @@ test(
       },
     );
     await t.test(
+      "PostgreSQL graph and trust refresh without Neo4j",
+      async (ctx) => {
+        const old = process.env.TRUST_STORE;
+        process.env.TRUST_STORE = "postgres";
+        ctx.after(() => {
+          if (old === undefined) delete process.env.TRUST_STORE;
+          else process.env.TRUST_STORE = old;
+        });
+        await refresh(db, null, [a]);
+        const graph = await request("community/graph", "a");
+        assert.ok(
+          graph.edges.some(
+            (e: { a: string; b: string; weight: number }) =>
+              e.a === a && e.b === b && e.weight === 2,
+          ),
+        );
+        assert.ok((await request("trust/" + b, "a")).score > 0);
+      },
+    );
+    await t.test(
       "Neo4j replay updates listing cards, profile and match order",
       { skip: !process.env.TEST_NEO4J_URI },
       async () => {
